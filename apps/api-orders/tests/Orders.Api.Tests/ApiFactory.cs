@@ -5,7 +5,7 @@ namespace Orders.Api.Tests;
 
 /// <summary>
 /// Hosts the real API in memory against a throwaway SQLite file, so each test
-/// class gets its own empty database and nothing has to be mocked.
+/// gets its own empty database and nothing has to be mocked.
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {

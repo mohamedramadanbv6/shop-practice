@@ -4,7 +4,7 @@ using Orders.Api.Contracts;
 
 namespace Orders.Api.Tests;
 
-public sealed class OrdersAndHealthTests(ApiFactory factory) : ApiTestBase(factory)
+public sealed class OrdersAndHealthTests : ApiTestBase
 {
     [Fact]
     public async Task Health_ReturnsOk()

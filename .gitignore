@@ -1,0 +1,30 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+artifacts/
+TestResults/
+
+# The SQLite file the API creates at runtime
+*.db
+*.db-shm
+*.db-wal
+
+# Editors and tooling
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Angular / Node
+node_modules/
+dist/
+.angular/
+coverage/
+
+# Local tool output
+*.log

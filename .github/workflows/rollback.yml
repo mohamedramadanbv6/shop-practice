@@ -1,0 +1,253 @@
+name: rollback
+
+# Manual only. You pick the environment and the commit, and production still
+# requires the same approval as a deploy, because the job is attached to the
+# same environment.
+#
+# A rollback here is the same mechanism as a deploy: Render redeploys a commit it
+# already has, and the pipeline proves the live service is running it. Nothing is
+# rebuilt from scratch, which is why it takes about as long as a normal deploy and
+# cannot drift from what was tested.
+#
+# Needs the same RENDER_DEPLOY_ENABLED repository variable and the same fifteen
+# deploy hook secrets as pipeline.yml. Until they exist, every job here is skipped.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Which environment to roll back"
+        type: choice
+        options: [testing, staging, production]
+        required: true
+      commit_sha:
+        description: "Full 40-character commit SHA to redeploy"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  NODE_VERSION: "22"
+
+jobs:
+  # -------------------------------------------------------------------------
+  # One check, before any deploy: the commit has to exist in this repository.
+  # Public repository: no token needed. Private repository: add one.
+  # -------------------------------------------------------------------------
+  check_commit:
+    name: Check the commit
+    if: vars.RENDER_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask GitHub whether the commit exists
+        env:
+          SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The commit must be the full 40-character SHA, not a short one and not a branch name."
+            exit 1
+          fi
+          curl -sS -f "https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${SHA}" > /dev/null
+          echo "Commit $SHA exists in this repository."
+
+  rollback_testing:
+    name: Roll back testing (${{ matrix.service }})
+    needs: check_commit
+    if: inputs.environment == 'testing' && vars.RENDER_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: testing
+      url: https://web-shell-testing.onrender.com
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api-orders
+            kind: api
+            url: https://api-orders-testing.onrender.com
+            hook: RENDER_TESTING_ORDERS_API_HOOK
+          - service: api-catalog
+            kind: api
+            url: https://api-catalog-testing.onrender.com
+            hook: RENDER_TESTING_CATALOG_API_HOOK
+          - service: web-remote-orders
+            kind: static
+            url: https://web-remote-orders-testing.onrender.com
+            hook: RENDER_TESTING_REMOTE_ORDERS_HOOK
+          - service: web-remote-catalog
+            kind: static
+            url: https://web-remote-catalog-testing.onrender.com
+            hook: RENDER_TESTING_REMOTE_CATALOG_HOOK
+          - service: web-shell
+            kind: static
+            url: https://web-shell-testing.onrender.com
+            hook: RENDER_TESTING_SHELL_HOOK
+    steps:
+      - name: Redeploy ${{ matrix.service }} from that commit
+        env:
+          HOOK: ${{ secrets[matrix.hook] }}
+          SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOOK:-}" ]; then
+            echo "::error::The secret ${{ matrix.hook }} is not set."
+            exit 1
+          fi
+          curl -sS -f -X POST "${HOOK}&ref=${SHA}"
+          echo
+
+      - name: Verify what is live
+        env:
+          SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          path="/version"
+          [ "${{ matrix.kind }}" = "static" ] && path="/version.json"
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 90 "${{ matrix.url }}${path}" | jq -r '.commit' || true)
+            if [ "$live" = "$SHA" ]; then
+              echo "${{ matrix.service }} is back on $SHA"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing}"
+            sleep 20
+          done
+          echo "Still not on the requested commit. Check the Deploys page."
+          exit 1
+
+  rollback_staging:
+    name: Roll back staging (${{ matrix.service }})
+    needs: check_commit
+    if: inputs.environment == 'staging' && vars.RENDER_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: staging
+      url: https://web-shell-staging.onrender.com
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api-orders
+            kind: api
+            url: https://api-orders-staging.onrender.com
+            hook: RENDER_STAGING_ORDERS_API_HOOK
+          - service: api-catalog
+            kind: api
+            url: https://api-catalog-staging.onrender.com
+            hook: RENDER_STAGING_CATALOG_API_HOOK
+          - service: web-remote-orders
+            kind: static
+            url: https://web-remote-orders-staging.onrender.com
+            hook: RENDER_STAGING_REMOTE_ORDERS_HOOK
+          - service: web-remote-catalog
+            kind: static
+            url: https://web-remote-catalog-staging.onrender.com
+            hook: RENDER_STAGING_REMOTE_CATALOG_HOOK
+          - service: web-shell
+            kind: static
+            url: https://web-shell-staging.onrender.com
+            hook: RENDER_STAGING_SHELL_HOOK
+    steps:
+      - name: Redeploy ${{ matrix.service }} from that commit
+        env:
+          HOOK: ${{ secrets[matrix.hook] }}
+          SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOOK:-}" ]; then
+            echo "::error::The secret ${{ matrix.hook }} is not set."
+            exit 1
+          fi
+          curl -sS -f -X POST "${HOOK}&ref=${SHA}"
+          echo
+
+      - name: Verify what is live
+        env:
+          SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          path="/version"
+          [ "${{ matrix.kind }}" = "static" ] && path="/version.json"
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 90 "${{ matrix.url }}${path}" | jq -r '.commit' || true)
+            if [ "$live" = "$SHA" ]; then
+              echo "${{ matrix.service }} is back on $SHA"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing}"
+            sleep 20
+          done
+          echo "Still not on the requested commit. Check the Deploys page."
+          exit 1
+
+  rollback_production:
+    name: Roll back production (${{ matrix.service }})
+    needs: check_commit
+    if: inputs.environment == 'production' && vars.RENDER_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Same environment as the deploy job, so this also waits for approval.
+    environment:
+      name: production
+      url: https://web-shell-production.onrender.com
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api-orders
+            kind: api
+            url: https://api-orders-production.onrender.com
+            hook: RENDER_PROD_ORDERS_API_HOOK
+          - service: api-catalog
+            kind: api
+            url: https://api-catalog-production.onrender.com
+            hook: RENDER_PROD_CATALOG_API_HOOK
+          - service: web-remote-orders
+            kind: static
+            url: https://web-remote-orders-production.onrender.com
+            hook: RENDER_PROD_REMOTE_ORDERS_HOOK
+          - service: web-remote-catalog
+            kind: static
+            url: https://web-remote-catalog-production.onrender.com
+            hook: RENDER_PROD_REMOTE_CATALOG_HOOK
+          - service: web-shell
+            kind: static
+            url: https://web-shell-production.onrender.com
+            hook: RENDER_PROD_SHELL_HOOK
+    steps:
+      - name: Redeploy ${{ matrix.service }} from that commit
+        env:
+          HOOK: ${{ secrets[matrix.hook] }}
+          SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOOK:-}" ]; then
+            echo "::error::The secret ${{ matrix.hook }} is not set."
+            exit 1
+          fi
+          curl -sS -f -X POST "${HOOK}&ref=${SHA}"
+          echo
+
+      - name: Verify what is live
+        env:
+          SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          path="/version"
+          [ "${{ matrix.kind }}" = "static" ] && path="/version.json"
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 90 "${{ matrix.url }}${path}" | jq -r '.commit' || true)
+            if [ "$live" = "$SHA" ]; then
+              echo "${{ matrix.service }} is back on $SHA"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing}"
+            sleep 20
+          done
+          echo "Still not on the requested commit. Check the Deploys page."
+          exit 1

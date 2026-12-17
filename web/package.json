@@ -1,0 +1,42 @@
+{
+  "name": "shop-web",
+  "version": "0.0.0",
+  "scripts": {
+    "ng": "ng",
+    "start:shell": "ng serve shell --port 4200",
+    "start:remote-orders": "ng serve remote-orders --port 4201",
+    "start:remote-catalog": "ng serve remote-catalog --port 4202",
+    "config:shell": "node scripts/write-config.mjs shell",
+    "config:remote-orders": "node scripts/write-config.mjs remote-orders",
+    "config:remote-catalog": "node scripts/write-config.mjs remote-catalog",
+    "build:shell": "npm run config:shell && ng build shell",
+    "build:remote-orders": "npm run config:remote-orders && ng build remote-orders && node scripts/write-remote-entry.mjs remote-orders",
+    "build:remote-catalog": "npm run config:remote-catalog && ng build remote-catalog && node scripts/write-remote-entry.mjs remote-catalog",
+    "build": "npm run build:remote-orders && npm run build:remote-catalog && npm run build:shell",
+    "test:shell": "ng test shell --watch=false",
+    "test:remote-orders": "ng test remote-orders --watch=false",
+    "test:remote-catalog": "ng test remote-catalog --watch=false",
+    "test": "npm run test:shell && npm run test:remote-orders && npm run test:remote-catalog"
+  },
+  "private": true,
+  "packageManager": "npm@10.9.9",
+  "dependencies": {
+    "@angular/common": "^22.3.0",
+    "@angular/compiler": "^22.3.0",
+    "@angular/core": "^22.3.0",
+    "@angular/forms": "^22.3.0",
+    "@angular/platform-browser": "^22.3.0",
+    "@angular/router": "^22.3.0",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.3.2",
+    "@angular/cli": "^22.3.2",
+    "@angular/compiler-cli": "^22.3.0",
+    "jsdom": "^31.0.0",
+    "prettier": "^3.8.1",
+    "typescript": "~6.0.2",
+    "vitest": "^5.0.0"
+  }
+}

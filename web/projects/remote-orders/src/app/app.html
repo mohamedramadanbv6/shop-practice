@@ -1,0 +1,104 @@
+<section class="remote">
+  <shop-page-header
+    title="Orders"
+    subtitle="Every order stores the price it was placed at, so a later price change in the catalog cannot rewrite history."
+    [commit]="commit()"
+  />
+
+  @if (problem(); as message) {
+    <div class="banner banner-error" role="alert">
+      <span>{{ message }}</span>
+      <button type="button" class="link" (click)="dismiss()">Dismiss</button>
+    </div>
+  }
+
+  @if (notice(); as message) {
+    <div class="banner banner-ok" role="status">
+      <span>{{ message }}</span>
+      <button type="button" class="link" (click)="dismiss()">Dismiss</button>
+    </div>
+  }
+
+  <div class="grid">
+    <article class="card">
+      <h2>Place an order</h2>
+
+      <form class="form" (ngSubmit)="create()">
+        <label>
+          <span>Customer</span>
+          <input name="customerName" [(ngModel)]="form.customerName" placeholder="mohamed" autocomplete="off" required />
+        </label>
+        @if (fieldError('customerName'); as error) {
+          <p class="field-error">{{ error }}</p>
+        }
+
+        <label>
+          <span>Product SKU</span>
+          <input name="productSku" [(ngModel)]="form.productSku" placeholder="KB-1" autocomplete="off" required />
+        </label>
+        @if (fieldError('productSku'); as error) {
+          <p class="field-error">{{ error }}</p>
+        }
+
+        <div class="row">
+          <label>
+            <span>Quantity</span>
+            <input name="quantity" type="number" min="1" [(ngModel)]="form.quantity" required />
+          </label>
+          <label>
+            <span>Unit price</span>
+            <input name="unitPrice" type="number" min="0.01" step="0.01" [(ngModel)]="form.unitPrice" required />
+          </label>
+        </div>
+        @if (fieldError('quantity'); as error) {
+          <p class="field-error">{{ error }}</p>
+        }
+        @if (fieldError('unitPrice'); as error) {
+          <p class="field-error">{{ error }}</p>
+        }
+
+        <button type="submit">Save the order</button>
+      </form>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <h2>Recent orders</h2>
+        <button type="button" class="ghost" (click)="refresh()" [disabled]="loading()">
+          {{ loading() ? 'Loading...' : 'Refresh' }}
+        </button>
+      </div>
+
+      @if (orders().length === 0) {
+        <p class="empty">No orders yet. Place the first one on the left.</p>
+      } @else {
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Customer</th>
+                <th>SKU</th>
+                <th>Qty</th>
+                <th>Total</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (order of orders(); track order.id) {
+                <tr>
+                  <td>{{ order.id }}</td>
+                  <td>{{ order.customerName }}</td>
+                  <td>{{ order.productSku }}</td>
+                  <td>{{ order.quantity }}</td>
+                  <td>{{ order.total }}</td>
+                  <td><shop-status-badge [label]="order.status" [tone]="toneFor(order.status)" /></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </article>
+  </div>
+</section>

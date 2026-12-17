@@ -1,0 +1,13 @@
+/* The shared library has no build and no test run of its own: it is compiled into
+   every app that imports it, and its one spec runs with this suite. */
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["vitest/globals"]
+  },
+  "include": [
+    "src/**/*.d.ts",
+    "src/**/*.spec.ts",
+    "../shared/src/**/*.spec.ts"
+  ]
+}

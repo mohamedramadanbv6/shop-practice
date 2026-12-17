@@ -1,0 +1,594 @@
+name: pipeline
+
+# Trigger map (this is the whole "when does it run" story):
+#   pull request        -> build and test only. No deploy, whichever branch it is against.
+#   push to develop     -> the same, then deploy testing
+#   push to main        -> the same, then deploy staging
+#   tag v*              -> the same, then deploy production behind the approval gate
+#   manual run on main  -> the same as a tag
+#
+# The path filters decide WHAT is built and deployed, not when. A change under
+# apps/api-orders builds, tests and deploys only the orders API; a change under
+# web/ builds the whole Angular workspace (all three apps), because the workspace
+# is one npm install and one tsconfig graph.
+on:
+  push:
+    branches: [main, develop]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+# The workflow only needs to read the repo. Nothing here writes to GitHub.
+# pull-requests: read is for dorny/paths-filter, which lists a pull request's
+# changed files through the API.
+permissions:
+  contents: read
+  pull-requests: read
+
+# Two runs on the same branch queue instead of racing each other.
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  NODE_VERSION: "22"
+
+jobs:
+  # -------------------------------------------------------------------------
+  # JOB 0: which folders changed. Every other job reads this.
+  #
+  # A tag push and a manual run have no "before" commit to compare against, so
+  # they set force_all and everything is built and deployed: a release is not the
+  # moment to guess.
+  # -------------------------------------------------------------------------
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      api_orders: ${{ steps.filter.outputs.api_orders }}
+      api_catalog: ${{ steps.filter.outputs.api_catalog }}
+      web: ${{ steps.filter.outputs.web }}
+      shared_lib: ${{ steps.filter.outputs.shared_lib }}
+      force_all: ${{ steps.force.outputs.value }}
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v4
+
+      - name: Decide whether path filters apply
+        id: force
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [[ "$REF" == refs/tags/v* ]]; then
+            echo "value=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Filter changed paths
+        id: filter
+        if: steps.force.outputs.value == 'false'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            api_orders:
+              - 'apps/api-orders/**'
+              - 'Directory.Build.props'
+              - '.editorconfig'
+            api_catalog:
+              - 'apps/api-catalog/**'
+              - 'Directory.Build.props'
+              - '.editorconfig'
+            shared_lib:
+              - 'web/projects/shared/**'
+              - 'shared/contracts/**'
+            web:
+              - 'web/**'
+              - 'shared/contracts/**'
+
+  # -------------------------------------------------------------------------
+  # JOB 1: the orders API. Build, both test suites, publish. No secrets.
+  # -------------------------------------------------------------------------
+  api_orders:
+    name: API orders
+    needs: changes
+    if: needs.changes.outputs.api_orders == 'true' || needs.changes.outputs.force_all == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v4
+
+      - name: Note the commit under test
+        run: |
+          {
+            echo "### Orders API"
+            echo ""
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Ref: \`$GITHUB_REF\`"
+            echo "- Trigger: \`${{ github.event_name }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore apps/api-orders/Orders.slnx
+
+      - name: Build
+        # -warnaserror: a warning stops the build, on purpose. The rules live in
+        # Directory.Build.props so the local build and this one agree.
+        run: dotnet build apps/api-orders/Orders.slnx -c Release --no-restore -warnaserror
+
+      - name: Test the use cases
+        # No HTTP, no database: the rules on their own.
+        run: |
+          dotnet test apps/api-orders/tests/Orders.Application.Tests/Orders.Application.Tests.csproj \
+            -c Release --no-build \
+            --logger "trx;LogFileName=orders-application.trx" \
+            --results-directory TestResults
+
+      - name: Test the API over HTTP
+        # The real API hosted in memory, against a throwaway SQLite file.
+        run: |
+          dotnet test apps/api-orders/tests/Orders.Api.Tests/Orders.Api.Tests.csproj \
+            -c Release --no-build \
+            --logger "trx;LogFileName=orders-api.trx" \
+            --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-orders
+          path: TestResults
+          if-no-files-found: ignore
+
+  # -------------------------------------------------------------------------
+  # JOB 2: the catalog API. Identical to job 1, different folder.
+  # -------------------------------------------------------------------------
+  api_catalog:
+    name: API catalog
+    needs: changes
+    if: needs.changes.outputs.api_catalog == 'true' || needs.changes.outputs.force_all == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v4
+
+      - name: Note the commit under test
+        run: |
+          {
+            echo "### Catalog API"
+            echo ""
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Ref: \`$GITHUB_REF\`"
+            echo "- Trigger: \`${{ github.event_name }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore apps/api-catalog/Catalog.slnx
+
+      - name: Build
+        run: dotnet build apps/api-catalog/Catalog.slnx -c Release --no-restore -warnaserror
+
+      - name: Test the use cases
+        run: |
+          dotnet test apps/api-catalog/tests/Catalog.Application.Tests/Catalog.Application.Tests.csproj \
+            -c Release --no-build \
+            --logger "trx;LogFileName=catalog-application.trx" \
+            --results-directory TestResults
+
+      - name: Test the API over HTTP
+        run: |
+          dotnet test apps/api-catalog/tests/Catalog.Api.Tests/Catalog.Api.Tests.csproj \
+            -c Release --no-build \
+            --logger "trx;LogFileName=catalog-api.trx" \
+            --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-catalog
+          path: TestResults
+          if-no-files-found: ignore
+
+  # -------------------------------------------------------------------------
+  # JOB 3: the Angular workspace. One job, three apps.
+  #
+  # A change to the shared library (web/projects/shared) or to the contracts
+  # (shared/contracts) puts this job on the list too, and the build then compiles
+  # the shell and both remotes, because all three import those files. That is the
+  # "shared change rebuilds every app that depends on it" rule, and it costs
+  # nothing extra: the workspace is one install.
+  # -------------------------------------------------------------------------
+  web:
+    name: Web
+    needs: changes
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.shared_lib == 'true' || needs.changes.outputs.force_all == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v4
+
+      - name: Note the commit under test
+        run: |
+          {
+            echo "### Web"
+            echo ""
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Ref: \`$GITHUB_REF\`"
+            echo "- Trigger: \`${{ github.event_name }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        working-directory: web
+        run: npm ci
+
+      - name: Test the workspace
+        # shell, both remotes, and the shared library's specs.
+        working-directory: web
+        run: npm test
+
+      - name: Build all three apps
+        # If any of them does not compile, the pull request fails here and not on
+        # Render ten minutes later.
+        working-directory: web
+        run: npm run build
+
+      - name: Upload the build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # JOB 4: testing. Automatic, every merge to develop, once deploys are on.
+  #
+  # One matrix over the five services: each entry deploys only if its own folder
+  # changed, then waits until the live service reports this commit.
+  # -------------------------------------------------------------------------
+  deploy_testing:
+    name: Deploy testing (${{ matrix.service }})
+    needs: [changes, api_orders, api_catalog, web]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/develop' &&
+      vars.RENDER_DEPLOY_ENABLED == 'true' &&
+      !cancelled() &&
+      needs.api_orders.result != 'failure' &&
+      needs.api_catalog.result != 'failure' &&
+      needs.web.result != 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: testing
+      url: https://web-shell-testing.onrender.com
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api-orders
+            kind: api
+            url: https://api-orders-testing.onrender.com
+            hook: RENDER_TESTING_ORDERS_API_HOOK
+            changes: api_orders
+          - service: api-catalog
+            kind: api
+            url: https://api-catalog-testing.onrender.com
+            hook: RENDER_TESTING_CATALOG_API_HOOK
+            changes: api_catalog
+          - service: web-remote-orders
+            kind: static
+            url: https://web-remote-orders-testing.onrender.com
+            hook: RENDER_TESTING_REMOTE_ORDERS_HOOK
+            changes: web
+          - service: web-remote-catalog
+            kind: static
+            url: https://web-remote-catalog-testing.onrender.com
+            hook: RENDER_TESTING_REMOTE_CATALOG_HOOK
+            changes: web
+          - service: web-shell
+            kind: static
+            url: https://web-shell-testing.onrender.com
+            hook: RENDER_TESTING_SHELL_HOOK
+            changes: web
+    steps:
+      - name: Trigger the deploy
+        if: needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true'
+        env:
+          HOOK: ${{ secrets[matrix.hook] }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOOK:-}" ]; then
+            echo "::error::The secret ${{ matrix.hook }} is not set. Add the deploy hook in Render and paste it into this repository's secrets."
+            exit 1
+          fi
+          echo "Deploying ${GITHUB_SHA} to ${{ matrix.service }}"
+          curl -sS -f -X POST "${HOOK}&ref=${GITHUB_SHA}"
+          echo
+
+      - name: Wait until the API serves this commit
+        if: |
+          matrix.kind == 'api' &&
+          (needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true')
+        run: |
+          set -euo pipefail
+          # A free instance that went to sleep takes about a minute to wake up, so
+          # each request is allowed 90 seconds and the loop 40 tries.
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 90 "${{ matrix.url }}/version" | jq -r '.commit' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "${{ matrix.service }} is serving $live"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing yet}"
+            sleep 20
+          done
+          echo "Gave up waiting. The build may still be running - check the Deploys page of the service in Render before assuming failure."
+          exit 1
+
+      - name: Wait until the static site serves this commit
+        if: |
+          matrix.kind == 'static' &&
+          (needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true')
+        run: |
+          set -euo pipefail
+          # version.json is written at build time from RENDER_GIT_COMMIT, so the
+          # site can prove which commit it was built from just like the API.
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 30 "${{ matrix.url }}/version.json" | jq -r '.commit' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "${{ matrix.service }} is serving $live"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing yet}"
+            sleep 15
+          done
+          echo "Gave up waiting. Check the Deploys page of the static site."
+          exit 1
+
+  # -------------------------------------------------------------------------
+  # JOB 5: staging. Automatic, every merge to main, once deploys are on.
+  # -------------------------------------------------------------------------
+  deploy_staging:
+    name: Deploy staging (${{ matrix.service }})
+    needs: [changes, api_orders, api_catalog, web]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.RENDER_DEPLOY_ENABLED == 'true' &&
+      !cancelled() &&
+      needs.api_orders.result != 'failure' &&
+      needs.api_catalog.result != 'failure' &&
+      needs.web.result != 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: staging
+      url: https://web-shell-staging.onrender.com
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api-orders
+            kind: api
+            url: https://api-orders-staging.onrender.com
+            hook: RENDER_STAGING_ORDERS_API_HOOK
+            changes: api_orders
+          - service: api-catalog
+            kind: api
+            url: https://api-catalog-staging.onrender.com
+            hook: RENDER_STAGING_CATALOG_API_HOOK
+            changes: api_catalog
+          - service: web-remote-orders
+            kind: static
+            url: https://web-remote-orders-staging.onrender.com
+            hook: RENDER_STAGING_REMOTE_ORDERS_HOOK
+            changes: web
+          - service: web-remote-catalog
+            kind: static
+            url: https://web-remote-catalog-staging.onrender.com
+            hook: RENDER_STAGING_REMOTE_CATALOG_HOOK
+            changes: web
+          - service: web-shell
+            kind: static
+            url: https://web-shell-staging.onrender.com
+            hook: RENDER_STAGING_SHELL_HOOK
+            changes: web
+    steps:
+      - name: Trigger the deploy
+        if: needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true'
+        env:
+          HOOK: ${{ secrets[matrix.hook] }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOOK:-}" ]; then
+            echo "::error::The secret ${{ matrix.hook }} is not set."
+            exit 1
+          fi
+          echo "Deploying ${GITHUB_SHA} to ${{ matrix.service }}"
+          curl -sS -f -X POST "${HOOK}&ref=${GITHUB_SHA}"
+          echo
+
+      - name: Wait until the API serves this commit
+        if: |
+          matrix.kind == 'api' &&
+          (needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true')
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 90 "${{ matrix.url }}/version" | jq -r '.commit' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "${{ matrix.service }} is serving $live"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing yet}"
+            sleep 20
+          done
+          echo "Gave up waiting. Check the Deploys page of the service in Render."
+          exit 1
+
+      - name: Wait until the static site serves this commit
+        if: |
+          matrix.kind == 'static' &&
+          (needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true')
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 30 "${{ matrix.url }}/version.json" | jq -r '.commit' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "${{ matrix.service }} is serving $live"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing yet}"
+            sleep 15
+          done
+          echo "Gave up waiting. Check the Deploys page of the static site."
+          exit 1
+
+  # -------------------------------------------------------------------------
+  # JOB 6: production. Tag or manual run on main only, and it stops for approval
+  # because the job is attached to the 'production' environment.
+  #
+  # Two guards, on purpose:
+  #   1. the environment's required reviewer (a setting on GitHub, not a line here)
+  #   2. the "is this commit on main" check below, because a tag can be pushed
+  #      from any branch and a manual run can be started from one.
+  # -------------------------------------------------------------------------
+  deploy_production:
+    name: Deploy production (${{ matrix.service }})
+    needs: [changes, api_orders, api_catalog, web, deploy_testing, deploy_staging]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      vars.RENDER_DEPLOY_ENABLED == 'true' &&
+      needs.api_orders.result != 'failure' &&
+      needs.api_catalog.result != 'failure' &&
+      needs.web.result != 'failure' &&
+      (needs.deploy_testing.result == 'success' || needs.deploy_testing.result == 'skipped') &&
+      (needs.deploy_staging.result == 'success' || needs.deploy_staging.result == 'skipped') &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://web-shell-production.onrender.com
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api-orders
+            kind: api
+            url: https://api-orders-production.onrender.com
+            hook: RENDER_PROD_ORDERS_API_HOOK
+            changes: api_orders
+          - service: api-catalog
+            kind: api
+            url: https://api-catalog-production.onrender.com
+            hook: RENDER_PROD_CATALOG_API_HOOK
+            changes: api_catalog
+          - service: web-remote-orders
+            kind: static
+            url: https://web-remote-orders-production.onrender.com
+            hook: RENDER_PROD_REMOTE_ORDERS_HOOK
+            changes: web
+          - service: web-remote-catalog
+            kind: static
+            url: https://web-remote-catalog-production.onrender.com
+            hook: RENDER_PROD_REMOTE_CATALOG_HOOK
+            changes: web
+          - service: web-shell
+            kind: static
+            url: https://web-shell-production.onrender.com
+            hook: RENDER_PROD_SHELL_HOOK
+            changes: web
+    steps:
+      - name: Check out the commit with its history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Refuse anything that is not a commit on main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "$GITHUB_SHA is on main."
+          else
+            echo "::error::$GITHUB_SHA is not on main. Production only ships commits that are on main."
+            exit 1
+          fi
+
+      - name: Trigger the deploy
+        if: needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true'
+        env:
+          HOOK: ${{ secrets[matrix.hook] }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOOK:-}" ]; then
+            echo "::error::The secret ${{ matrix.hook }} is not set."
+            exit 1
+          fi
+          echo "Deploying ${GITHUB_SHA} to ${{ matrix.service }}"
+          curl -sS -f -X POST "${HOOK}&ref=${GITHUB_SHA}"
+          echo
+
+      - name: Wait until the API serves this commit
+        if: |
+          matrix.kind == 'api' &&
+          (needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true')
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 90 "${{ matrix.url }}/version" | jq -r '.commit' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "${{ matrix.service }} is serving $live"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing yet}"
+            sleep 20
+          done
+          echo "Gave up waiting. Check the Render Deploys page before rolling back."
+          exit 1
+
+      - name: Wait until the static site serves this commit
+        if: |
+          matrix.kind == 'static' &&
+          (needs.changes.outputs[matrix.changes] == 'true' || needs.changes.outputs.force_all == 'true')
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 40); do
+            live=$(curl -sS --max-time 30 "${{ matrix.url }}/version.json" | jq -r '.commit' || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then
+              echo "${{ matrix.service }} is serving $live"
+              exit 0
+            fi
+            echo "attempt $i: serving ${live:-nothing yet}"
+            sleep 15
+          done
+          echo "Gave up waiting. Check the Deploys page of the static site."
+          exit 1

@@ -1,0 +1,38 @@
+/* The one compiler configuration every project in this workspace extends.
+   The two `paths` entries are the seam of the whole repo:
+     @shop/shared     the Angular component library in this workspace
+     @shop/contracts  the plain TypeScript DTOs in ../shared/contracts        */
+{
+  "compileOnSave": false,
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitOverride": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "target": "ES2022",
+    "module": "preserve",
+    "paths": {
+      "@shop/shared": ["./projects/shared/src/public-api.ts"],
+      "@shop/contracts": ["./../shared/contracts/index.ts"]
+    }
+  },
+  "angularCompilerOptions": {
+    "enableI18nLegacyMessageIdFormat": false,
+    "strictInjectionParameters": true,
+    "strictInputAccessModifiers": true
+  },
+  "files": [],
+  "references": [
+    { "path": "./projects/shell/tsconfig.app.json" },
+    { "path": "./projects/shell/tsconfig.spec.json" },
+    { "path": "./projects/remote-orders/tsconfig.app.json" },
+    { "path": "./projects/remote-orders/tsconfig.spec.json" },
+    { "path": "./projects/remote-catalog/tsconfig.app.json" },
+    { "path": "./projects/remote-catalog/tsconfig.spec.json" }
+  ]
+}

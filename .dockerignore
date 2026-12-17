@@ -1,0 +1,15 @@
+**/bin
+**/obj
+**/TestResults
+**/artifacts
+.git
+.github
+node_modules
+**/node_modules
+**/dist
+**/.angular
+*.db
+*.db-shm
+*.db-wal
+README.md
+docs

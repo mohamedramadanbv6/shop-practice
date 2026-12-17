@@ -1,0 +1,11 @@
+{
+  "name": "@shop/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The wire shapes both APIs produce and both remotes consume. Types only: nothing here runs.",
+  "type": "module",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts"
+  }
+}

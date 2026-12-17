@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Orders remote</title>
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="The orders micro frontend: mounted by the shell at runtime, and a working app on its own at this URL."
+    />
+    <script src="config.js"></script>
+  </head>
+  <body>
+    <!-- The element bootstrapApplication looks for when this app runs on its own.
+         When the shell mounts it, the component is created inside the shell's slot
+         instead and this tag is never used. -->
+    <shop-remote-orders></shop-remote-orders>
+  </body>
+</html>

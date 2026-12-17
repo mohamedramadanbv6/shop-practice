@@ -1,0 +1,41 @@
+:root {
+  --ink: #1b1d22;
+  --ink-soft: #5b616e;
+  --line: #e3e5ea;
+  --surface: #ffffff;
+  --accent: #2f5bd7;
+  --accent-strong: #2449b3;
+  --page: #f6f7f9;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  min-height: 100vh;
+  background: var(--page);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--accent);
+}
+
+a:hover {
+  color: var(--accent-strong);
+}
+
+code {
+  font-family: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
+  font-size: 0.85em;
+}

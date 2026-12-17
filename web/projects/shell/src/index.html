@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Shop shell</title>
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="The shell of the micro-frontend workspace: it owns the layout, the routing and the config, and loads the orders and catalog remotes at runtime."
+    />
+    <!--
+      config.js is written before the build (scripts/write-config.mjs) and holds the
+      four URLs this shell needs: two APIs, two remote entries. It is a plain file,
+      not a compiled constant, so the same build can point at testing, staging or
+      production without being rebuilt by hand.
+    -->
+    <script src="config.js"></script>
+  </head>
+  <body>
+    <app-root></app-root>
+  </body>
+</html>

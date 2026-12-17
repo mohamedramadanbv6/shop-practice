@@ -1,0 +1,538 @@
+# ---------------------------------------------------------------------------
+# render.yaml: every service this project needs, written down.
+#
+# Render reads this file when you create a Blueprint from the repository, so the
+# dashboard settings are versioned here instead of being clicked once and
+# forgotten. Apply it once; from then on every push is deployed by GitHub Actions
+# calling the deploy hooks, which is why autoDeployTrigger is "off" everywhere.
+#
+# THE MATRIX: 5 services x 3 environments = 15.
+#
+#   api-orders-testing      Docker web service, free plan, /health check
+#   api-catalog-testing     same
+#   web-shell-testing       static site: the Angular shell
+#   web-remote-orders-...   static site: the orders micro frontend
+#   web-remote-catalog-...  static site: the catalog micro frontend
+#   (the same five again for staging and for production)
+#
+# Cost: the six web services (two APIs x three environments) are on the free
+# plan; the nine static sites are free and do not consume instance hours.
+# docs/design-ar.md does the instance-hour arithmetic honestly.
+#
+# Why the three environments are identical apart from their names: a difference
+# between them is one more thing that only shows up in production.
+#
+# Two details that are not obvious:
+#   dockerContext: .   the Dockerfile is inside apps/, but the shared build rules
+#                      (Directory.Build.props, .editorconfig) are at the repo root,
+#                      so the build context has to be the root.
+#   Access-Control-Allow-Origin on the static sites: the shell imports
+#                      remoteEntry.js from another origin, and a cross-origin ES
+#                      module import is a CORS request. Without this header the
+#                      remote never loads.
+# ---------------------------------------------------------------------------
+services:
+
+  # -------------------------------------------------------------------------
+  # TESTING: ORDERS API
+  # -------------------------------------------------------------------------
+  - type: web
+    name: api-orders-testing
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./apps/api-orders/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ASPNETCORE_URLS
+        value: http://0.0.0.0:10000
+
+  # -------------------------------------------------------------------------
+  # TESTING: CATALOG API
+  # -------------------------------------------------------------------------
+  - type: web
+    name: api-catalog-testing
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./apps/api-catalog/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ASPNETCORE_URLS
+        value: http://0.0.0.0:10000
+
+  # -------------------------------------------------------------------------
+  # TESTING: SHELL (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-shell-testing
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:shell
+    staticPublishPath: ./dist/shell/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: ORDERS_API_URL
+        fromService:
+          type: web
+          name: api-orders-testing
+          property: host
+      - key: CATALOG_API_URL
+        fromService:
+          type: web
+          name: api-catalog-testing
+          property: host
+      - key: REMOTE_ORDERS_URL
+        fromService:
+          type: web
+          name: web-remote-orders-testing
+          property: host
+      - key: REMOTE_CATALOG_URL
+        fromService:
+          type: web
+          name: web-remote-catalog-testing
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+
+  # -------------------------------------------------------------------------
+  # TESTING: REMOTE-ORDERS (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-remote-orders-testing
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:remote-orders
+    staticPublishPath: ./dist/remote-orders/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: ORDERS_API_URL
+        fromService:
+          type: web
+          name: api-orders-testing
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+
+  # -------------------------------------------------------------------------
+  # TESTING: REMOTE-CATALOG (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-remote-catalog-testing
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:remote-catalog
+    staticPublishPath: ./dist/remote-catalog/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: CATALOG_API_URL
+        fromService:
+          type: web
+          name: api-catalog-testing
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+
+  # -------------------------------------------------------------------------
+  # STAGING: ORDERS API
+  # -------------------------------------------------------------------------
+  - type: web
+    name: api-orders-staging
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./apps/api-orders/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ASPNETCORE_URLS
+        value: http://0.0.0.0:10000
+
+  # -------------------------------------------------------------------------
+  # STAGING: CATALOG API
+  # -------------------------------------------------------------------------
+  - type: web
+    name: api-catalog-staging
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./apps/api-catalog/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ASPNETCORE_URLS
+        value: http://0.0.0.0:10000
+
+  # -------------------------------------------------------------------------
+  # STAGING: SHELL (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-shell-staging
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:shell
+    staticPublishPath: ./dist/shell/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: ORDERS_API_URL
+        fromService:
+          type: web
+          name: api-orders-staging
+          property: host
+      - key: CATALOG_API_URL
+        fromService:
+          type: web
+          name: api-catalog-staging
+          property: host
+      - key: REMOTE_ORDERS_URL
+        fromService:
+          type: web
+          name: web-remote-orders-staging
+          property: host
+      - key: REMOTE_CATALOG_URL
+        fromService:
+          type: web
+          name: web-remote-catalog-staging
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+
+  # -------------------------------------------------------------------------
+  # STAGING: REMOTE-ORDERS (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-remote-orders-staging
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:remote-orders
+    staticPublishPath: ./dist/remote-orders/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: ORDERS_API_URL
+        fromService:
+          type: web
+          name: api-orders-staging
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+
+  # -------------------------------------------------------------------------
+  # STAGING: REMOTE-CATALOG (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-remote-catalog-staging
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:remote-catalog
+    staticPublishPath: ./dist/remote-catalog/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: CATALOG_API_URL
+        fromService:
+          type: web
+          name: api-catalog-staging
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+
+  # -------------------------------------------------------------------------
+  # PRODUCTION: ORDERS API
+  # -------------------------------------------------------------------------
+  - type: web
+    name: api-orders-production
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./apps/api-orders/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ASPNETCORE_URLS
+        value: http://0.0.0.0:10000
+
+  # -------------------------------------------------------------------------
+  # PRODUCTION: CATALOG API
+  # -------------------------------------------------------------------------
+  - type: web
+    name: api-catalog-production
+    runtime: docker
+    plan: free
+    dockerContext: .
+    dockerfilePath: ./apps/api-catalog/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ASPNETCORE_URLS
+        value: http://0.0.0.0:10000
+
+  # -------------------------------------------------------------------------
+  # PRODUCTION: SHELL (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-shell-production
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:shell
+    staticPublishPath: ./dist/shell/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: ORDERS_API_URL
+        fromService:
+          type: web
+          name: api-orders-production
+          property: host
+      - key: CATALOG_API_URL
+        fromService:
+          type: web
+          name: api-catalog-production
+          property: host
+      - key: REMOTE_ORDERS_URL
+        fromService:
+          type: web
+          name: web-remote-orders-production
+          property: host
+      - key: REMOTE_CATALOG_URL
+        fromService:
+          type: web
+          name: web-remote-catalog-production
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+
+  # -------------------------------------------------------------------------
+  # PRODUCTION: REMOTE-ORDERS (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-remote-orders-production
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:remote-orders
+    staticPublishPath: ./dist/remote-orders/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: ORDERS_API_URL
+        fromService:
+          type: web
+          name: api-orders-production
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+
+  # -------------------------------------------------------------------------
+  # PRODUCTION: REMOTE-CATALOG (static site)
+  # -------------------------------------------------------------------------
+  - type: web
+    name: web-remote-catalog-production
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build:remote-catalog
+    staticPublishPath: ./dist/remote-catalog/browser
+    autoDeployTrigger: "off"
+    headers:
+      # A cross-origin ES module import needs this, or the shell cannot load a
+      # remote from another Render subdomain.
+      - path: /*
+        name: Access-Control-Allow-Origin
+        value: "*"
+      # These two files are how a deploy proves which commit is live, so they
+      # must never be served from a cache.
+      - path: /version.json
+        name: Cache-Control
+        value: no-cache
+      - path: /remoteEntry.js
+        name: Cache-Control
+        value: no-cache
+    routes:
+      # Angular routing is client side: every unknown path is the app itself.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: CATALOG_API_URL
+        fromService:
+          type: web
+          name: api-catalog-production
+          property: host
+      - key: NODE_VERSION
+        value: "22"
+      # The build command runs `npm ci` itself, so Render does not install twice.
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
